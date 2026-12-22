@@ -14,6 +14,7 @@ Covered games: **GODDESS OF VICTORY: NIKKE** (`"nikke"`) and **The First Descend
 | --- | --- |
 | `news.json` | The feed the dashboard reads |
 | `index.html` | GitHub Pages landing page that renders the same feed in a readable list |
+| `md278x-gaming-dashboard-v6.html` | Self-contained v6 gaming dashboard, hosted here so the SpaceX embedded YouTube player works over HTTPS |
 | `README.md` | This file |
 
 ## `news.json` schema

@@ -18,12 +18,16 @@
   a { color: #e6ecff; font-weight: 600; text-decoration: none; } a:hover { text-decoration: underline; }
   .sum { color: #b7c0dc; font-size: .92em; } .when { color: #8a96b8; font-size: .82em; font-family: ui-monospace, Consolas, monospace; }
   code { background: #121a2c; padding: 1px 5px; border-radius: 4px; }
+  .dash { display: block; margin: 16px 0 0; padding: 10px 12px; background: #121a2c; border-radius: 10px; border-left: 4px solid #5cc8ff; color: #e6ecff; font-weight: 600; text-decoration: none; }
+  .dash:hover { text-decoration: underline; }
+  .dash .hint { display: block; margin-top: 4px; color: #8a96b8; font-size: .82em; font-weight: 400; }
 </style>
 </head>
 <body>
 <main>
   <h1><span>md278x</span> · Gaming News Feed</h1>
   <div class="meta">NIKKE &amp; The First Descendant · <span id="updated">loading…</span> · raw data: <a href="news.json">news.json</a></div>
+  <a class="dash" href="md278x-gaming-dashboard-v6.html">Open Gaming Dashboard v6<span class="hint">Hosted here so the SpaceX embedded YouTube player works over HTTPS</span></a>
   <h2>Countdowns</h2><ul id="cds"></ul>
   <h2>Headlines</h2><ul id="items"></ul>
 </main>
