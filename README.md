@@ -15,6 +15,7 @@ Covered games: **GODDESS OF VICTORY: NIKKE** (`"nikke"`) and **The First Descend
 | `news.json` | The feed the dashboard reads |
 | `index.html` | GitHub Pages landing page that renders the same feed in a readable list |
 | `md278x-gaming-dashboard-v6.html` | Self-contained v6 gaming dashboard, hosted here so the SpaceX embedded YouTube player works over HTTPS |
+| `tfd-overlay-v1.html` | Transparent TFD stream overlay. Live URL: `https://md278x.github.io/gaming-news-feed/tfd-overlay-v1.html`. In OBS or Streamlabs, add a Browser Source with that URL (optional query flags: `?pos=top`, `?bg=clear`, `?rot=8`) |
 | `README.md` | This file |
 
 ## `news.json` schema

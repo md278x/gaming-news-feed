@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TFD Overlay v1</title>
+<link rel="icon" href="data:,">
+<!--
+  TFD Overlay v1 — transparent, text-only The First Descendant stream overlay.
+  Derived from the v6 gaming dashboard (same Wallcrasher schedule, same news feed,
+  same event-countdown rules). No images, no branding — just the info.
+
+  OBS / Streamlabs Browser Source options (URL query string):
+    (default)      strip anchored to the BOTTOM edge, dark-glass strip behind the text
+    ?pos=top       strip anchored to the TOP edge
+    ?bg=clear      no strip background at all (text shadow keeps it legible)
+    ?rot=8         seconds each rotating TFD event stays on screen (default 6)
+  Options can be combined, e.g.  tfd-overlay-v1.html?pos=top&bg=clear
+-->
+<style>
+  :root {
+    --text: #e6ecff; --muted: #9aa6c8; --accent: #5cc8ff;
+    --waiting: #5cc8ff;   /* Wallcrasher: waiting     */
+    --approach: #ffb547;  /* Wallcrasher: approaching */
+    --active: #3dff9a;    /* Wallcrasher: active      */
+    --danger: #ff4d6d;
+    --strip: rgba(8, 12, 20, 0.78);
+    --line: rgba(120, 160, 255, 0.18);
+    --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", Menlo, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --u: 1px;             /* scale unit, set by JS from the strip height */
+  }
+  html, body { background: transparent !important; background-color: rgba(0, 0, 0, 0) !important; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
+  body {
+    color: var(--text); font-family: var(--sans); line-height: 1.15;
+    display: flex; flex-direction: column; justify-content: flex-end;   /* bottom edge by default */
+  }
+  body.pos-top { justify-content: flex-start; }
+
+  /* ---------- The strip ---------- */
+  .strip {
+    position: relative; flex: none; width: 100%;
+    height: min(100vh, calc(var(--u) * 120));
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.62fr) minmax(0, 1fr);
+    column-gap: calc(var(--u) * 22);
+    padding: calc(var(--u) * 7) calc(var(--u) * 22) calc(var(--u) * 6);
+    background: var(--strip);
+    border-top: calc(var(--u) * 2) solid rgba(92, 200, 255, 0.55);
+    overflow: hidden;
+  }
+  body.pos-top .strip { border-top: 0; border-bottom: calc(var(--u) * 2) solid rgba(92, 200, 255, 0.55); }
+  body.bg-clear .strip { background: transparent; border-color: transparent; }
+  .strip, .strip * { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 calc(var(--u) * 6) rgba(0, 0, 0, 0.75); }
+  /* ?bg=clear: no strip behind the text, so give every glyph a heavy dark halo for legibility */
+  body.bg-clear .strip, body.bg-clear .strip * {
+    text-shadow: 0 0 1px #000, 0 0 calc(var(--u) * 3) #000, 0 0 calc(var(--u) * 6) rgba(0, 0, 0, 0.95),
+                 0 0 calc(var(--u) * 10) rgba(0, 0, 0, 0.9), 0 calc(var(--u) * 2) calc(var(--u) * 4) rgba(0, 0, 0, 0.95);
+  }
+  body.bg-clear .sub, body.bg-clear .kicker .name, body.bg-clear .idx { color: #d5dcf2; }
+  body.bg-clear .dots i { background: rgba(255, 255, 255, 0.6); box-shadow: 0 0 calc(var(--u) * 4) #000; }
+  body.bg-clear .dots i.on { background: var(--approach); }
+  body.bg-clear .news .tag, body.bg-clear .ev.live .big { text-shadow: none; }
+  body.bg-clear .strip :is(.kicker, .kicker *, .sub, .sub *, .label, .big, .tk, .tk-empty, .pill) {
+    -webkit-text-stroke: calc(var(--u) * 3) rgba(0, 0, 0, 0.88); paint-order: stroke fill;
+  }
+  body.bg-clear .news .tag { -webkit-text-stroke: 0; }
+
+  .kicker {
+    display: flex; align-items: center; gap: calc(var(--u) * 8);
+    font-size: calc(var(--u) * 13); font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase;
+    white-space: nowrap; min-width: 0;
+  }
+  .kicker .name { color: var(--muted); }
+  .pill {
+    font-size: calc(var(--u) * 11.5); letter-spacing: 0.1em; padding: calc(var(--u) * 1.5) calc(var(--u) * 7);
+    border-radius: 99px; color: var(--tone, var(--accent));
+    border: 1px solid currentColor; background: rgba(0, 0, 0, 0.28);
+  }
+  .big {
+    font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700;
+    font-size: calc(var(--u) * 36); line-height: 1.12; white-space: nowrap; color: var(--tone, var(--text));
+  }
+  .big small { font-size: 0.5em; color: var(--muted); font-weight: 600; margin-left: 0.1em; }
+  .sub { font-size: calc(var(--u) * 13); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub b { color: var(--text); font-weight: 600; }
+
+  /* ---------- Wall Crasher (persistent) ---------- */
+  .wc {
+    grid-column: 1; grid-row: 1;
+    --tone: var(--waiting);
+    display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto;
+    align-content: center; align-items: baseline;
+    column-gap: calc(var(--u) * 16); row-gap: calc(var(--u) * 4);
+    padding-right: calc(var(--u) * 22);
+    border-right: 1px solid var(--line);
+    min-width: 0;
+  }
+  .wc[data-state="waiting"]  { --tone: var(--waiting); }
+  .wc[data-state="approach"] { --tone: var(--approach); }
+  .wc[data-state="active"]   { --tone: var(--active); }
+  .wc .kicker { grid-column: 1; grid-row: 1; align-self: center; }
+  .wc .kicker .name { color: var(--text); }
+  .wc .big { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .wc .sub { grid-column: 1; grid-row: 2; }
+  .wc[data-state="active"] .pill { background: rgba(61, 255, 154, 0.16); }
+
+  /* ---------- Rotating TFD events ---------- */
+  .ev {
+    grid-column: 2; grid-row: 1;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
+    align-content: center; align-items: baseline;
+    column-gap: calc(var(--u) * 18); row-gap: calc(var(--u) * 4);
+    min-width: 0; overflow: hidden;
+  }
+  .ev .kicker { grid-column: 1; grid-row: 1; align-self: center; }
+  .ev .kicker .name { color: var(--approach); }
+  .dots { display: inline-flex; gap: calc(var(--u) * 5); align-items: center; margin-left: calc(var(--u) * 4); }
+  .dots i { display: block; width: calc(var(--u) * 7); height: calc(var(--u) * 7); border-radius: 50%; background: rgba(255, 255, 255, 0.28); transition: background 0.3s, transform 0.3s; }
+  .dots i.on { background: var(--approach); transform: scale(1.25); }
+  .idx { font-family: var(--mono); letter-spacing: 0.04em; color: var(--muted); font-weight: 700; }
+  .ev .label {
+    grid-column: 1; grid-row: 2; min-width: 0;
+    font-size: calc(var(--u) * 21); font-weight: 700; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .ev .big { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--approach); font-size: calc(var(--u) * 34); }
+  .ev .big small { font-family: var(--sans); font-size: 0.42em; letter-spacing: 0.06em; }
+  .ev.live .big { color: #0a0a12; background: var(--danger); padding: 0 0.4em; border-radius: calc(var(--u) * 6); text-shadow: none; animation: livepulse 1.2s ease-in-out infinite; }
+  @keyframes livepulse { 50% { opacity: 0.55; } }
+  .ev .anim { transition: opacity 0.38s ease, transform 0.38s ease; }
+  .ev.out .anim { opacity: 0; transform: translateY(calc(var(--u) * -10)); }
+  .ev.in .anim { opacity: 0; transform: translateY(calc(var(--u) * 10)); transition: none; }
+
+  /* ---------- TFD news ticker ---------- */
+  .news {
+    grid-column: 1 / -1; grid-row: 2;
+    display: flex; align-items: center; gap: calc(var(--u) * 14);
+    min-width: 0; overflow: hidden;
+    border-top: 1px solid var(--line);
+    padding-top: calc(var(--u) * 3);
+  }
+  .news .tag {
+    flex: none; font-size: calc(var(--u) * 12.5); font-weight: 800; letter-spacing: 0.12em;
+    padding: calc(var(--u) * 2) calc(var(--u) * 9); border-radius: 99px; color: #0a0a12;
+    background: linear-gradient(90deg, #3dff9a, #ffb547); text-shadow: none;
+  }
+  .ticker {
+    position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden; height: 100%;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 2%, #000 98%, transparent);
+            mask-image: linear-gradient(90deg, transparent, #000 2%, #000 98%, transparent);
+  }
+  .ticker .track {
+    position: absolute; left: 0; top: 0; height: 100%;
+    display: flex; align-items: center; white-space: nowrap; will-change: transform;
+    animation: tick 60s linear infinite;
+  }
+  @keyframes tick { from { transform: translateX(0); } to { transform: translateX(calc(-1 * var(--shift, 50%))); } }
+  .tk { display: inline-flex; align-items: center; gap: calc(var(--u) * 10); margin-right: calc(var(--u) * 44); font-size: calc(var(--u) * 18); font-weight: 600; color: var(--text); }
+  .tk::before { content: ""; flex: none; width: calc(var(--u) * 7); height: calc(var(--u) * 7); border-radius: 50%; background: var(--approach); }
+  .tk-empty { color: var(--muted); font-size: calc(var(--u) * 16); }
+  @media (prefers-reduced-motion: reduce) { .ticker .track { animation-duration: 240s !important; } .ev.live .big { animation: none; } }
+</style>
+</head>
+<body>
+
+<div class="strip" id="strip" role="region" aria-label="The First Descendant timers and news">
+
+  <!-- Persistent Wall Crasher counter -->
+  <section class="wc" id="wc" data-state="waiting" aria-label="Wall Crasher">
+    <div class="kicker"><span class="name">Wall Crasher</span><span class="pill" id="wcPill">Waiting</span></div>
+    <div class="big" id="wcBig">--:--</div>
+    <div class="sub" id="wcSub">…</div>
+  </section>
+
+  <!-- Rotating TFD event counters -->
+  <section class="ev" id="ev" aria-label="The First Descendant events">
+    <div class="kicker anim"><span class="name">TFD Event</span><span class="idx" id="evIdx"></span><span class="dots" id="evDots" aria-hidden="true"></span></div>
+    <div class="label anim" id="evLabel">Loading TFD events…</div>
+    <div class="big anim" id="evTime">--:--:--:--</div>
+  </section>
+
+  <!-- TFD-only news ticker -->
+  <div class="news">
+    <span class="tag">TFD NEWS</span>
+    <div class="ticker" id="ticker" aria-label="The First Descendant news"><div class="track" id="track"></div></div>
+  </div>
+
+</div>
+
+<script>
+'use strict';
+
+/* Settings (same values as the v6 dashboard) */
+const CONFIG = {
+  wallcrasherWindowMin: 5,            // spawn is enterable for 5 min after the hour
+  approachLeadMin: 5,                 // "Approaching" starts 5 min before the hour (XX:55)
+};
+const NEWS_URL = 'https://md278x.github.io/gaming-news-feed/news.json';
+const NEWS_REFRESH_MS = 30 * 60 * 1000;
+const LIVE_WINDOW_MS = 3 * 3600 * 1000;           // show "LIVE" for 3 h after the target, then hide
+const CACHE_KEY = 'tfdOverlay.news.cache';
+const BUILTIN_FEED = {"updated":"2026-12-21T15:37:14Z","items":[{"game":"tfd","title":"Twitch Drops Part 2 live until Dec 31","summary":"Watch the 6 Creator Challenge channels (Moxsy, SxvenTV, Dragoncrimm, Icetrixxxx, OrneryBiscuitty, Skonu) for Transcendent Weapon boosts and slot expansions until Dec 31, 06:59 PT.","url":"https://x.com/FirstDescendant/status/2133789362160607423","date":"2026-12-18T05:00:02Z"},{"game":"tfd","title":"Hotfixes 1.4.12b & 1.4.12c applied","summary":"Server hotfixes following Patch 1.4.12 fixed missing Winter Pass challenge displays (1.4.12b) and Serena's Celestial Discipline head skin display issue (1.4.12c).","url":"https://x.com/FirstDescendant/status/2133760243528241251","date":"2026-12-18T03:04:20Z"},{"game":"nikke","title":"NIKKE New Year Special Livestream set for Dec 27","summary":"\"New Year Messages from the Ark\" airs Dec 27 at 19:00 (UTC+9) on the official YouTube channel, with a 30-minute countdown starting at 18:30 (UTC+9).","url":"https://x.com/NIKKE_en/status/2133744064273027221","date":"2026-12-18T02:00:02Z"},{"game":"tfd","title":"Holiday Photo Mode Challenge runs to Jan 3","summary":"Submit a festive Albion Photo Mode screenshot on X or Discord by Jan 3, 11:59 PM PST for participation frames/stickers and a chance at Paint Selection Boxes; winners announced Jan 7 PST.","url":"https://x.com/FirstDescendant/status/2133476354859696312","date":"2026-12-17T08:16:15Z"},{"game":"tfd","title":"Patch 1.4.12 live: Winter Pass, Dec 23 holiday events & Colosseum-A tweaks","summary":"Adds the 50-level Winter Pass (to Jan 20), 2026 Skin Contest Boutique Selection skins, Colosseum-A respawn invincibility/phase visuals, and Dec 23–Jan 6 Holiday Dice Run, Sparkling Holiday Shop & 20% Transcendent Weapon Boost.","url":"https://tfd.nexon.com/en/news/3606947","date":"2026-12-17T08:00:00Z"},{"game":"nikke","title":"Dec 16 hotfix: Champion Arena S4 temporary fix","summary":"Champion Arena Season 4 launches Dec 17 with a temporary rule requiring 5-Nikke squads to save formations (re-assigning empty slots sequentially); full Arena fix coming next update.","url":"https://x.com/NIKKE_en/status/2133108509004996976","date":"2026-12-16T07:54:34Z"},{"game":"nikke","title":"HO HO HOLD IT! Story Event OST \"Go! On!\" released","summary":"The full version of \"Go! On!\" from the A.C.P.U.! HO HO HOLD IT! Christmas story event is officially out.","url":"https://x.com/NIKKE_en/status/2133079685307216314","date":"2026-12-16T06:00:02Z"},{"game":"tfd","title":"Nell Descendant Overhaul Mission runs to Jan 20","summary":"Complete Overhaul objectives for Nell's Transcendent Module, External Components, and Alignment Device Loot; Nell's research time is halved until Jan 20, 22:59 PT.","url":"https://x.com/FirstDescendant/status/2132777701790638184","date":"2026-12-15T10:00:03Z"},{"game":"tfd","title":"Team Descendant wins Colosseum-A Creator Challenge","summary":"Icetrixxxx, OrneryBiscuitty, and Skonu won the Dec 14 creator match; prediction voting rewards went out Dec 17.","url":"https://x.com/FirstDescendant/status/2132753021595754715","date":"2026-12-15T08:21:59Z"},{"game":"tfd","title":"Dev Live coupon active: DESCENDANTVICTORY20","summary":"Dev Team Win rewards plus 20 Crystallization Catalysts. One use per account, redeem by Dec 31, 6:59 AM PT.","url":"https://x.com/FirstDescendant/status/2131298108734931323","date":"2026-12-11T08:00:41Z"},{"game":"nikke","title":"NIKKE Creator Festival 2026 runs to Jan 20","summary":"Holiday-themed creator festival on CreatorHub (registration required) until Jan 20, 2027, 23:59 (UTC+9).","url":"https://x.com/NIKKE_en/status/2131207339235528948","date":"2026-12-11T02:00:00Z"},{"game":"nikke","title":"SSR Quiry: Blind Rudolph Pick Up active until Dec 31","summary":"Limited Pick Up Recruitment runs until Dec 31, 23:59 (UTC+9).","url":"https://x.com/NIKKE_en/status/2130829857558847521","date":"2026-12-10T01:00:01Z"},{"game":"nikke","title":"COZY ROZY X-MAS login: Anchor costume Squishy Muffler","summary":"21-day login event rewards Anchor: Innocent Maid's Squishy Muffler costume; runs until Jan 5, 2027, 04:59 (UTC+9).","url":"https://x.com/NIKKE_en/status/2130225875786604566","date":"2026-12-08T09:00:01Z"},{"game":"nikke","title":"SSR Bready: Santa Stollen banner ends Dec 24 (UTC+9)","summary":"Limited Pick Up Recruitment ends Dec 24, 04:59 (UTC+9); HO HO HOLD IT! event and Rosanna: Veiled Peony Costume Gacha run until Dec 31, 04:59 (UTC+9).","url":"https://x.com/NIKKE_en/status/2128415726558220489","date":"2026-12-03T09:07:07Z"}],"countdowns":[{"game":"nikke","label":"Bready: Santa Stollen banner ends","target":"2026-12-23T19:59:59Z","url":"https://x.com/NIKKE_en/status/2126481210176114842"},{"game":"tfd","label":"Holiday Dice Run, Sparkling Shop & 20% Boost start","target":"2026-12-24T07:00:00Z","url":"https://tfd.nexon.com/en/news/3606947"},{"game":"nikke","label":"NIKKE New Year Special Livestream","target":"2026-12-27T10:00:00Z","url":"https://x.com/NIKKE_en/status/2133744064273027221"},{"game":"nikke","label":"HO HO HOLD IT! event & Rosanna costume end","target":"2026-12-30T19:59:59Z","url":"https://x.com/NIKKE_en/status/2127340442312458563"},{"game":"nikke","label":"Quiry: Blind Rudolph banner ends","target":"2026-12-31T14:59:00Z","url":"https://x.com/NIKKE_en/status/2130829857558847521"},{"game":"tfd","label":"Twitch Drops Part 2 ends","target":"2026-12-31T14:59:00Z","url":"https://x.com/FirstDescendant/status/2133789362160607423"},{"game":"tfd","label":"Coupon DESCENDANTVICTORY20 expires","target":"2026-12-31T14:59:00Z","url":"https://x.com/FirstDescendant/status/2131298108734931323"},{"game":"tfd","label":"Holiday Photo Mode Challenge ends","target":"2027-01-04T07:59:00Z","url":"https://x.com/FirstDescendant/status/2133476354859696312"},{"game":"nikke","label":"COZY ROZY X-MAS login event ends","target":"2027-01-04T19:59:00Z","url":"https://x.com/NIKKE_en/status/2130225875786604566"},{"game":"tfd","label":"Holiday Dice Run & Sparkling Shop end","target":"2027-01-07T06:59:00Z","url":"https://tfd.nexon.com/en/news/3606947"},{"game":"tfd","label":"Winter Pass & Nell Overhaul event end","target":"2027-01-21T06:59:00Z","url":"https://tfd.nexon.com/en/news/3606947"}]};
+
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const fmtMS = sec => pad(Math.floor(sec / 60)) + ':' + pad(sec % 60);
+/** ms → "DD:HH:MM:SS" (rounded UP to the next whole second, like v6) */
+function fmtDHMS(ms) {
+  const t = Math.max(0, Math.ceil(ms / 1000));
+  return pad(Math.floor(t / 86400)) + ':' + pad(Math.floor(t / 3600) % 24) + ':' + pad(Math.floor(t / 60) % 60) + ':' + pad(t % 60);
+}
+const fmtHM = d => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage disabled */ } },
+};
+
+/* Query options: ?pos=top  ?bg=clear  ?rot=<seconds> */
+const params = new URLSearchParams(location.search);
+if ((params.get('pos') || '').toLowerCase() === 'top') document.body.classList.add('pos-top');
+if (['clear', 'none', 'transparent'].includes((params.get('bg') || '').toLowerCase())) document.body.classList.add('bg-clear');
+const rotParam = parseFloat(params.get('rot'));
+const ROTATE_MS = (isFinite(rotParam) && rotParam >= 2 ? rotParam : 6) * 1000;
+
+/* Scale: strip is min(viewport height, 120px) tall on a 1920-wide design; shrink on narrow sources. */
+function applyScale() {
+  const h = Math.min(window.innerHeight, 120);
+  const u = Math.min(h / 120, window.innerWidth / 1280);
+  document.documentElement.style.setProperty('--u', u.toFixed(4) + 'px');
+  $('strip').style.height = Math.min(window.innerHeight, 120 * u) + 'px';
+}
+
+/* =====================================================================
+   WALL CRASHER — pure function of the local wall clock (identical to v6).
+   Every hour:
+     XX:00:00–XX:04:59  ACTIVE    count-up   MM:SS / 05:00
+     XX:05:00–XX:54:59  WAITING   countdown  to XX:55:00 (approach window)
+     XX:55:00–XX:59:59  APPROACH  countdown  to XX:00:00 (spawn)
+   ===================================================================== */
+function wallcrasherState(date) {
+  const secInHour = date.getMinutes() * 60 + date.getSeconds();
+  const activeEnd = CONFIG.wallcrasherWindowMin * 60;               // 300
+  const approachStart = 3600 - CONFIG.approachLeadMin * 60;         // 3300
+  const toSpawn = (3600 - secInHour) % 3600;                       // 0 during XX:00:00
+  if (secInHour < activeEnd)
+    return { state: 'active', secInHour, elapsed: secInHour, toSpawn };
+  if (secInHour >= approachStart)
+    return { state: 'approach', secInHour, remaining: 3600 - secInHour, toSpawn };
+  return { state: 'waiting', secInHour, remaining: approachStart - secInHour, toSpawn };
+}
+
+function renderWallcrasher(now) {
+  const d = new Date(now);
+  const s = wallcrasherState(d);
+  $('wc').dataset.state = s.state;
+  const big = $('wcBig');
+  if (s.state === 'active') {
+    $('wcPill').textContent = 'Active';
+    big.textContent = fmtMS(s.elapsed);
+    big.appendChild(small(' / 05:00'));
+  } else if (s.state === 'approach') {
+    $('wcPill').textContent = 'Approaching';
+    big.textContent = fmtMS(s.remaining);
+  } else {
+    $('wcPill').textContent = 'Waiting';
+    big.textContent = fmtMS(s.remaining);
+  }
+  const nextSpawn = new Date(now + s.toSpawn * 1000);
+  const sub = $('wcSub');
+  sub.textContent = '';
+  if (s.state === 'active') {
+    sub.appendChild(document.createTextNode('Spawn open · ends in '));
+    sub.appendChild(bold(fmtMS(300 - s.elapsed)));
+  } else if (s.state === 'approach') {
+    sub.appendChild(document.createTextNode('Wall Crasher in ' + fmtMS(s.remaining) + ' · spawn '));
+    sub.appendChild(bold(fmtHM(nextSpawn)));
+  } else {
+    sub.appendChild(document.createTextNode('Approach at XX:55 · spawn '));
+    sub.appendChild(bold(fmtHM(nextSpawn)));
+    sub.appendChild(document.createTextNode(' in ' + fmtMS(s.toSpawn)));
+  }
+}
+function small(t) { const e = document.createElement('small'); e.textContent = t; return e; }
+function bold(t) { const e = document.createElement('b'); e.textContent = t; return e; }
+
+/* =====================================================================
+   NEWS FEED — same source order as v6: live → cached → built-in.
+   Everything is filtered STRICTLY to The First Descendant (game === "tfd").
+   ===================================================================== */
+const safeUrl = u => (typeof u === 'string' && /^https?:\/\//i.test(u)) ? u : '';
+const isTFD = g => typeof g === 'string' && g.trim().toLowerCase() === 'tfd';
+function normalizeFeed(f) {
+  if (!f || typeof f !== 'object' || !Array.isArray(f.items)) return null;
+  const items = f.items.filter(i => i && isTFD(i.game) && typeof i.title === 'string' && i.title.trim())
+    .map(i => ({ game: 'tfd', title: i.title.trim(), summary: String(i.summary || ''), url: safeUrl(i.url), date: i.date || null }));
+  const countdowns = (Array.isArray(f.countdowns) ? f.countdowns : [])
+    .filter(c => c && isTFD(c.game) && typeof c.label === 'string' && !isNaN(Date.parse(c.target)))
+    .map(c => ({ game: 'tfd', label: c.label.trim(), target: Date.parse(c.target), url: safeUrl(c.url) }));
+  const updated = isNaN(Date.parse(f.updated)) ? 0 : Date.parse(f.updated);
+  return { updated, items, countdowns };
+}
+
+const news = { feed: null, source: 'none', tickerSig: '' };
+
+function initFeed() {
+  const builtin = normalizeFeed(BUILTIN_FEED);
+  const cached = normalizeFeed((store.get(CACHE_KEY, null) || {}).feed);
+  if (cached && (!builtin || cached.updated >= builtin.updated)) { news.feed = cached; news.source = 'cached'; }
+  else if (builtin) { news.feed = builtin; news.source = 'built-in'; }
+}
+
+async function refreshFeed() {
+  let timer;
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (ctrl) timer = setTimeout(() => ctrl.abort(), 15000);
+    const res = await fetch(NEWS_URL, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const raw = await res.json();
+    const feed = normalizeFeed(raw);
+    if (!feed) throw new Error('bad feed format');
+    news.feed = feed; news.source = 'live';
+    store.set(CACHE_KEY, { feed: raw, fetchedAt: Date.now() });
+  } catch (e) {
+    news.lastError = String(e && e.message || e);
+    if (!news.feed) initFeed();
+    if (news.source === 'live') news.source = 'cached';
+  } finally {
+    clearTimeout(timer);
+    try { renderTicker(true); renderEvents(Date.now()); } catch (e) { /* never break timers */ }
+  }
+}
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+/** Seamless marquee: the headline sequence is repeated until it fills the ticker,
+    then that whole block is duplicated once and the track slides by exactly one block. */
+function renderTicker(force) {
+  const items = news.feed ? news.feed.items : [];
+  const sig = JSON.stringify(items.map(i => [i.title, i.url]));
+  if (!force && sig === news.tickerSig) return;
+  news.tickerSig = sig;
+  const track = $('track');
+  track.textContent = '';
+  if (!items.length) { track.appendChild(el('span', 'tk-empty', 'No TFD news right now')); track.style.animation = 'none'; return; }
+  const block = () => { const frag = document.createDocumentFragment(); for (const it of items) { const s = el('span', 'tk', it.title); s.dataset.game = 'tfd'; if (it.summary) s.title = it.summary; frag.appendChild(s); } return frag; };
+  track.appendChild(block());
+  // repeat until one block is at least as wide as the ticker viewport
+  const view = $('ticker').clientWidth || window.innerWidth;
+  let guard = 0;
+  while (track.scrollWidth < view && guard++ < 20) track.appendChild(block());
+  const blockWidth = track.scrollWidth;
+  const firstCount = track.children.length;
+  for (let k = 0; k < firstCount; k++) { const c = track.children[k].cloneNode(true); c.setAttribute('aria-hidden', 'true'); track.appendChild(c); }
+  track.style.setProperty('--shift', blockWidth + 'px');
+  track.style.animation = '';
+  updateTickerSpeed(blockWidth);
+}
+/** Constant reading speed (≈ 90 px/s at full size, scaled with --u). */
+function updateTickerSpeed(blockWidth) {
+  const track = $('track');
+  const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u')) || 1;
+  const dist = blockWidth || track.scrollWidth / 2;
+  if (dist > 0) track.style.animationDuration = Math.max(10, dist / (90 * u)) + 's';
+}
+
+/* =====================================================================
+   ROTATING TFD EVENT COUNTERS — v6's event-countdown list, TFD only:
+   upcoming (or LIVE for 3 h after the target) countdowns, soonest first.
+   ===================================================================== */
+const rot = { index: 0, key: '', list: [], timer: null, animating: false };
+
+function activeTFDCountdowns(now) {
+  return (news.feed ? news.feed.countdowns : [])
+    .filter(c => c.game === 'tfd' && c.target + LIVE_WINDOW_MS > now)
+    .sort((a, b) => a.target - b.target);
+}
+
+function paintEvent(now) {
+  const list = rot.list;
+  const box = $('ev');
+  const dots = $('evDots');
+  if (!list.length) {
+    $('evLabel').textContent = news.feed ? 'No upcoming TFD events' : 'Loading TFD events…';
+    $('evTime').textContent = '';
+    $('evIdx').textContent = '';
+    dots.textContent = '';
+    box.classList.remove('live');
+    return;
+  }
+  // keep the current event stable while the list changes
+  let i = list.findIndex(c => c.label + c.target === rot.key);
+  if (i < 0) i = Math.min(rot.index, list.length - 1);
+  rot.index = i;
+  const c = list[i]; rot.key = c.label + c.target;
+  const lab = $('evLabel');
+  if (lab.textContent !== c.label) { lab.textContent = c.label; lab.title = c.label; }
+  const t = $('evTime');
+  if (now >= c.target) {
+    box.classList.add('live');
+    if (t.textContent !== 'LIVE') t.textContent = 'LIVE';
+  } else {
+    box.classList.remove('live');
+    const s = fmtDHMS(c.target - now);
+    if (!t.firstChild || t.firstChild.nodeValue !== s || t.childNodes.length < 2) { t.textContent = s; t.appendChild(small('d:h:m:s')); }
+  }
+  $('evIdx').textContent = list.length > 1 ? (i + 1) + '/' + list.length : '';
+  if (dots.childNodes.length !== list.length) {
+    dots.textContent = '';
+    for (let k = 0; k < list.length; k++) dots.appendChild(document.createElement('i'));
+  }
+  [...dots.children].forEach((d, k) => d.classList.toggle('on', k === i));
+  dots.hidden = list.length < 2;
+}
+
+function renderEvents(now) {
+  rot.list = activeTFDCountdowns(now);
+  if (!rot.animating) paintEvent(now);
+  scheduleRotation();
+}
+
+function scheduleRotation() {
+  if (rot.timer) return;
+  rot.timer = setInterval(rotateNext, ROTATE_MS);
+}
+
+function rotateNext() {
+  const now = Date.now();
+  rot.list = activeTFDCountdowns(now);
+  if (rot.list.length < 2 || rot.animating) { paintEvent(now); return; }
+  const box = $('ev');
+  rot.animating = true;
+  box.classList.add('out');
+  setTimeout(() => {
+    const n = Date.now();
+    rot.list = activeTFDCountdowns(n);
+    let i = rot.list.findIndex(c => c.label + c.target === rot.key);
+    i = (i + 1 + rot.list.length) % Math.max(1, rot.list.length);
+    rot.index = i;
+    rot.key = rot.list.length ? rot.list[i].label + rot.list[i].target : '';
+    box.classList.remove('out'); box.classList.add('in');
+    paintEvent(n);
+    void box.offsetWidth;                 // commit the "in" start position before transitioning
+    box.classList.remove('in');
+    setTimeout(() => { rot.animating = false; }, 400);
+  }, 380);
+}
+
+/* =====================================================================
+   MAIN LOOP — everything derives from Date.now() on each tick.
+   ===================================================================== */
+function render() {
+  const now = Date.now();
+  renderWallcrasher(now);
+  try { renderEvents(now); } catch (e) { /* news must never break the Wall Crasher */ }
+}
+applyScale();
+try { initFeed(); renderTicker(true); } catch (e) { console.error(e); }
+render();
+refreshFeed();
+setInterval(refreshFeed, NEWS_REFRESH_MS);
+setInterval(render, 250);
+window.addEventListener('online', refreshFeed);
+window.addEventListener('resize', () => { applyScale(); news.tickerSig = ''; renderTicker(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+
+window.TFDOVERLAY = { wallcrasherState, activeTFDCountdowns, get news() { return news; }, get rot() { return rot; }, ROTATE_MS };
+</script>
+</body>
+</html>
